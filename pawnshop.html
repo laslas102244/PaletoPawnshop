@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pawnshop System</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f7f6f2;color:#172033;font:15px Arial,sans-serif}
+input,button,select,textarea{font:inherit;padding:8px 11px;border:1px solid #e5e2dc;border-radius:7px;background:#fff;color:inherit}
+button{cursor:pointer;background:#b8860b;color:#fff;border:0;font-weight:600}
+button.ghost{background:#fff;color:#172033;border:1px solid #e5e2dc;font-weight:400}
+button.danger{background:#fff;color:#b42318;border:1px solid #e5e2dc;font-weight:400}
+button.sm{padding:2px 9px}
+.hidden{display:none!important}
+#auth{min-height:100vh;display:grid;place-items:center;padding:16px}
+.box{width:min(100%,300px);padding:14px;background:#fff;border:1px solid #e8e5df;border-radius:9px;display:grid;gap:8px}
+h1{margin:0;font-size:19px;color:#b8860b}h1 b{color:#172033}
+.top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:10px 16px;border-bottom:1px solid #e8e5df}
+.meta{display:flex;align-items:center;gap:12px;color:#667085;font-size:13px}
+.shell{padding:0 16px 40px}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 18px}
+nav button{background:#fff;color:#172033;border:1px solid #e5e2dc;font-weight:400}
+nav button.active{background:#b8860b;color:#fff;border-color:#b8860b;font-weight:600}
+#content{max-width:970px;margin:0 auto}
+.card{overflow-x:auto;margin:0 0 14px;padding:14px;background:#fff;border:1px solid #ece9e3;border-radius:10px}
+.card h2{margin:0 0 10px;font-size:15px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.seg button,.chip,.tile{background:#fff;color:#172033;border:1px solid #e5e2dc;font-weight:400}
+.seg button{padding:11px}
+.seg button.on,.chip.on{background:#b8860b;color:#fff;border-color:#b8860b;font-weight:600}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px}
+.chip{white-space:nowrap}
+.search{width:100%;margin-bottom:10px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px;max-height:270px;overflow:auto}
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px 10px;text-align:left;border-radius:6px}
+.tile span,.muted{font-size:12px;color:#667085}
+.qty{width:80px;text-align:center;font-weight:700}
+.sum{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:2px solid #b8860b;margin-top:8px}
+.big{font-size:24px;font-weight:700;color:#1a7f37}
+table{width:100%;border-collapse:collapse}
+th{color:#667085;font-size:12px;text-align:left}
+th,td{padding:8px;border-bottom:1px solid #eee;text-align:left;vertical-align:middle}
+tr.cat td{background:#f3efe6;color:#b8860b;font-weight:700}
+.n{width:90px;padding:6px 8px}
+.pos{color:#1a7f37;font-weight:600}.neg{color:#c0392b;font-weight:600}
+#msg{position:fixed;z-index:2;top:12px;left:50%;transform:translateX(-50%);padding:10px 14px;background:#fff;border-radius:6px;box-shadow:0 2px 8px #0002}
+#msg:empty{display:none}#msg.error{color:#a11}#msg.success{color:#176b37}
+</style>
+</head>
+<body>
+<div id="msg"></div>
+<section id="auth"><form id="login" class="box">
+  <h1>◆ Pawnshop <b>Login</b></h1>
+  <input id="u" placeholder="Brugernavn" autocomplete="username" autocapitalize="none" required>
+  <input id="p" type="password" placeholder="Adgangskode" autocomplete="current-password" required>
+  <button>Log ind</button>
+</form></section>
+<section id="app" class="hidden">
+  <header class="top"><h1>◆ Pawnshop <b>System</b></h1>
+    <div class="meta"><span id="who"></span><button id="out" class="ghost" type="button">Log ud</button></div></header>
+  <div class="shell"><nav id="tabs"></nav><main id="content"></main></div>
+</section>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const db = supabase.createClient("https://awkenudlyzexprjqpvcu.supabase.co", "sb_publishable_4njY-sWB9J2UTcmNmQuuDA_b5bLC4Vp");
+const TABS = ["Køb/Salg", "Kunder", "Lager", "Crafting", "Handler", "Ansatte"];
+const DOMAIN = "@malvagos.app";
+const $ = s => document.querySelector(s), byId = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const money = v => Number(v || 0).toLocaleString("da-DK", {maximumFractionDigits: 2}) + " kr";
+const dt = v => v ? new Date(v).toLocaleString("da-DK", {day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}) : "–";
+const loginEmail = v => { v = v.trim().toLowerCase(); return v.includes("@") ? v : v.replace(/\s+/g, "") + DOMAIN; };
+const tagG = /\s*‹(af|note|kunde):([^›]*)›/g;
+const tagOf = (e, k) => { const m = [...(e.description || "").matchAll(tagG)].find(x => x[1] === k); return m ? m[2] : ""; };
+const descText = e => (e.description || "").replace(tagG, "").trim() || "–";
+const clean = s => (s || "").replace(/[‹›]/g, "").trim();
+const catOf = i => i.category || "Andet";
+const isAdmin = () => profile?.role === "admin";
+const must = r => { if (r.error) throw r.error; return r.data || []; };
+function say(t = "", type = "error") { const m = $("#msg"); m.textContent = t; m.className = t ? type : ""; }
+
+let me, profile, tab = "Køb/Salg", stock = [], customers = [], cart = {}, ctype = "ind", cat = "Alle", hf = "alle";
+const price = i => Number(ctype === "ind" ? i.sell_price : i.buy_price) || 0;
+const card = (t, b) => `<section class="card">${t ? `<h2>${t}</h2>` : ""}${b}</section>`;
+const table = (h, rows) => rows.length ? `<table><thead><tr>${h.map(x => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c?.html ?? esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>` : '<p class="muted">Ingen oplysninger endnu.</p>';
+
+async function start(session) {
+  me = session?.user || null; profile = null;
+  $("#auth").classList.toggle("hidden", !!me); $("#app").classList.toggle("hidden", !me);
+  if (!me) return;
+  const { data, error } = await db.from("profiles").select("id, full_name, role").eq("id", me.id).maybeSingle();
+  if (error || !data) return say(error?.message || "Din profil blev ikke fundet.");
+  profile = data; say("");
+  $("#who").textContent = `${profile.full_name || "Uden navn"} · ${isAdmin() ? "admin" : "medlem"}`;
+  $("#tabs").innerHTML = TABS.map(t => `<button data-tab="${t}" class="${t === tab ? "active" : ""}">${t}</button>`).join("");
+  show(tab);
+}
+
+async function show(t) {
+  tab = t;
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  try {
+    stock = must(await db.from("stock_items").select("*").order("name"));
+    const c = $("#content");
+    if (t === "Køb/Salg") { customers = must(await db.from("pw_customers").select("id,name").order("name")).slice(); c.innerHTML = shopHtml(); drawTiles(); drawCart(); }
+    else if (t === "Kunder") c.innerHTML = await customersHtml();
+    else if (t === "Lager") c.innerHTML = stockHtml();
+    else if (t === "Crafting") c.innerHTML = await craftHtml();
+    else if (t === "Handler") c.innerHTML = await dealsHtml();
+    else c.innerHTML = await staffHtml();
+  } catch (e) { say(e.message); }
+}
+
+// ---------- Køb/Salg ----------
+function shopHtml() {
+  const cats = ["Alle", ...new Set(stock.map(catOf))].sort((a, b) => a === "Alle" ? -1 : b === "Alle" ? 1 : a.localeCompare(b));
+  return card("", `
+    <div class="seg"><button class="${ctype === "ind" ? "on" : ""}" data-type="ind">Salg – vi sælger (penge ind)</button>
+    <button class="${ctype === "ud" ? "on" : ""}" data-type="ud">Køb – vi køber (penge ud)</button></div>
+    <div class="chips">${cats.map(x => `<button class="chip${x === cat ? " on" : ""}" data-cat="${esc(x)}">${esc(x)}</button>`).join("")}</div>
+    <input id="q" class="search" placeholder="🔍 Søg vare…"><div id="tiles" class="tiles"></div>`)
+  + card("Kurv", `<div id="cart"></div>
+    <div class="sum"><b id="lbl"></b><span id="tot" class="big">0 kr</span></div>
+    <div class="row"><select id="cust"><option value="">Kunde (valgfri)</option>${customers.map(k => `<option>${esc(k.name)}</option>`).join("")}</select>
+    <input id="note" placeholder="Note (valgfri)" maxlength="300" style="flex:1;min-width:160px"><button id="save">Gennemfør</button></div>`);
+}
+function drawTiles() {
+  const q = (byId("q")?.value || "").toLowerCase(), f = ctype === "ind" ? "sells" : "buys";
+  const items = stock.filter(i => i[f] !== false && (cat === "Alle" || catOf(i) === cat) && i.name.toLowerCase().includes(q));
+  byId("tiles").innerHTML = items.map(i => `<button class="tile" data-add="${esc(i.id)}"><div>${esc(i.name)}</div><span>${money(price(i))} · lager ${esc(i.quantity)}</span></button>`).join("") || '<p class="muted">Ingen varer.</p>';
+}
+const lines = () => Object.entries(cart).map(([id, qty]) => ({ i: stock.find(s => s.id === id), qty })).filter(l => l.i);
+function drawCart(focus) {
+  const L = lines(), total = L.reduce((s, l) => s + l.qty * price(l.i), 0);
+  byId("cart").innerHTML = L.length ? `<table><tbody>${L.map(l => `<tr><td>${esc(l.i.name)}</td>
+    <td><button class="ghost sm" data-dec="${esc(l.i.id)}">−</button> <input type="number" min="1" class="qty" data-qty="${esc(l.i.id)}" value="${l.qty}"> <button class="ghost sm" data-inc="${esc(l.i.id)}">+</button></td>
+    <td>${money(l.qty * price(l.i))}</td><td><button class="danger sm" data-rm="${esc(l.i.id)}">✕</button></td></tr>`).join("")}</tbody></table>` : '<span class="muted">Klik på varer for at tilføje.</span>';
+  byId("tot").textContent = money(total);
+  byId("lbl").textContent = ctype === "ind" ? "Samlet beløb ind" : "Samlet beløb ud";
+  if (focus) { const i = byId("cart").querySelector(`input[data-qty="${CSS.escape(focus)}"]`); i?.focus(); i?.select(); }
+}
+function bump(id, d, focus) { const n = (cart[id] || 0) + d; if (n <= 0) delete cart[id]; else cart[id] = n; drawCart(focus ? id : null); }
+async function saveCart() {
+  const L = lines(); if (!L.length) return say("Kurven er tom.");
+  const note = clean(byId("note").value), kunde = clean(byId("cust").value);
+  const { error } = await db.rpc("register_cart", {
+    p_type: ctype, p_items: L.map(l => ({ id: l.i.id, qty: l.qty })),
+    p_desc: L.map(l => `${l.qty}× ${l.i.name}`).join(", ") + (note ? ` ‹note:${note}›` : "") + (kunde ? ` ‹kunde:${kunde}›` : "") + ` ‹af:${profile.full_name || "Uden navn"}›`
+  });
+  if (error) return say(error.message);
+  cart = {}; await show("Køb/Salg"); say("Gemt", "success");
+}
+
+// ---------- Kunder ----------
+async function customersHtml() {
+  const rows = must(await db.from("pw_customers").select("*").order("name"));
+  return card("Ny kunde", `<div class="row"><input id="kn" placeholder="Navn"><input id="kp" placeholder="Telefon"><input id="kt" placeholder="Note" style="flex:1"><button data-add-cust>Tilføj</button></div>`)
+    + card(`Kunder (${rows.length})`, table(["Navn", "Telefon", "Note", ""], rows.map(k => [k.name, k.phone || "–", k.note || "–", { html: isAdmin() ? `<button class="danger sm" data-del-cust="${esc(k.id)}">Slet</button>` : "" }])));
+}
+
+// ---------- Lager ----------
+function stockHtml() {
+  const ad = isAdmin(), heads = ["Vare", "På lager", "Købspris", "Salgspris", "Lagerværdi"];
+  const num = (i, f) => `<input class="n" type="number" min="0" step="${f === "quantity" ? 1 : 0.01}" ${ad ? `data-id="${esc(i.id)}" data-f="${f}"` : "disabled"} value="${esc(i[f] ?? 0)}">`;
+  const g = {}; stock.forEach(i => (g[catOf(i)] ||= []).push(i));
+  const body = Object.keys(g).sort().map(c => `<tr class="cat"><td colspan="5">${esc(c)}</td></tr>` + g[c].map(i =>
+    `<tr><td>${esc(i.name)}</td><td>${num(i, "quantity")}</td><td>${num(i, "buy_price")}</td><td>${num(i, "sell_price")}</td><td>${money(i.quantity * i.buy_price)}</td></tr>`).join("")).join("");
+  return card(`Lager (${stock.length} varer · værdi ${money(stock.reduce((s, i) => s + i.quantity * i.buy_price, 0))})`,
+    `<table><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`);
+}
+async function saveField(el) {
+  const v = Number(el.value); if (isNaN(v) || v < 0) return say("Ugyldig værdi.");
+  const { error } = await db.from("stock_items").update({ [el.dataset.f]: v }).eq("id", el.dataset.id);
+  say(error ? error.message : "Gemt", error ? "error" : "success");
+}
+
+// ---------- Crafting ----------
+let recipeDraft = [];
+async function craftHtml() {
+  const rec = must(await db.from("pw_recipes").select("*").order("name"));
+  const nm = id => stock.find(s => s.id === id)?.name || "?", have = id => stock.find(s => s.id === id)?.quantity ?? 0;
+  const opts = stock.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+  return card("Opskrifter", table(["Opskrift", "Ingredienser", "Du kan lave", ""], rec.map(r => {
+    const max = Math.min(...r.ingredients.map(x => Math.floor(have(x.id) / x.qty)));
+    return [r.name, r.ingredients.map(x => `${x.qty}× ${nm(x.id)}`).join(", "), `${r.ingredients.length ? max : 0} stk`,
+      { html: `<input class="n" type="number" min="1" value="1" id="cq-${esc(r.id)}"> <button class="sm" data-craft="${esc(r.id)}">Craft</button>${isAdmin() ? ` <button class="danger sm" data-del-rec="${esc(r.id)}">Slet</button>` : ""}` }];
+  })))
+  + (isAdmin() ? card("Ny opskrift", `<div class="row"><input id="rn" placeholder="Navn"><select id="ro">${opts}</select><input id="rq" class="n" type="number" min="1" value="1" title="Antal produceret"></div>
+    <div class="row" style="margin-top:8px"><select id="ri">${opts}</select><input id="rk" class="n" type="number" min="1" value="1"><button class="ghost" data-add-ing>+ Ingrediens</button></div>
+    <p id="rl" class="muted">${recipeDraft.map(x => `${x.qty}× ${nm(x.id)}`).join(", ") || "Ingen ingredienser endnu."}</p><button data-save-rec>Gem opskrift</button>`) : "");
+}
+async function craft(id) {
+  const r = must(await db.from("pw_recipes").select("*").eq("id", id)).at(0), n = Math.floor(Number(byId("cq-" + id).value));
+  if (!r || !(n > 0)) return;
+  const fresh = must(await db.from("stock_items").select("id,quantity"));
+  const q = i => fresh.find(s => s.id === i)?.quantity ?? 0;
+  for (const x of r.ingredients) if (q(x.id) < x.qty * n) return say("Ikke nok " + (stock.find(s => s.id === x.id)?.name || "ingredienser") + " på lager.");
+  for (const x of r.ingredients) { const e = (await db.from("stock_items").update({ quantity: q(x.id) - x.qty * n }).eq("id", x.id)).error; if (e) return say(e.message); }
+  const e = (await db.from("stock_items").update({ quantity: q(r.output_id) + r.output_qty * n }).eq("id", r.output_id)).error;
+  if (e) return say(e.message);
+  await show("Crafting"); say(`Craftede ${n}× ${r.name}`, "success");
+}
+
+// ---------- Handler ----------
+async function dealsHtml() {
+  let q = db.from("cash_entries").select("type, amount, description, created_at").order("created_at", { ascending: false }).limit(150);
+  if (hf !== "alle") q = q.eq("type", hf);
+  const rows = must(await q);
+  return card("", `<div class="row">${["alle", "ind", "ud"].map(f => `<button class="chip${hf === f ? " on" : ""}" data-hf="${f}">${{ alle: "Alle", ind: "Salg", ud: "Køb" }[f]}</button>`).join("")}</div>`)
+    + card("Handler", table(["Tid", "Af", "Kunde", "Type", "Indhold", "Beløb"], rows.map(e => [dt(e.created_at), tagOf(e, "af") || "–", tagOf(e, "kunde") || "–",
+      { html: e.type === "ind" ? '<span class="pos">Salg</span>' : '<span class="neg">Køb</span>' },
+      { html: esc(descText(e)) + (tagOf(e, "note") ? `<div class="muted">Note: ${esc(tagOf(e, "note"))}</div>` : "") }, money(e.amount)])));
+}
+
+// ---------- Ansatte ----------
+async function staffHtml() {
+  const p = must(await db.from("profiles").select("id, full_name, role").order("full_name"));
+  return card(`Ansatte (${p.length})`, table(["Navn", "Rolle"], p.map(x => [x.full_name || "Uden navn", { html: isAdmin()
+    ? `<select data-role="${esc(x.id)}"><option value="member"${x.role !== "admin" ? " selected" : ""}>medlem</option><option value="admin"${x.role === "admin" ? " selected" : ""}>admin</option></select>`
+    : esc(x.role === "admin" ? "admin" : "medlem") }])));
+}
+
+// ---------- Events ----------
+document.addEventListener("click", async e => {
+  const t = e.target.closest("button"); if (!t) return; const d = t.dataset;
+  try {
+    if (d.tab) show(d.tab);
+    else if (d.type) { ctype = d.type; cart = {}; show("Køb/Salg"); }
+    else if (d.cat) { cat = d.cat; show("Køb/Salg"); }
+    else if (d.add) bump(d.add, 1);
+    else if (d.inc) bump(d.inc, 1); else if (d.dec) bump(d.dec, -1); else if (d.rm) { delete cart[d.rm]; drawCart(); }
+    else if (t.id === "save") saveCart();
+    else if (d.hf) { hf = d.hf; show("Handler"); }
+    else if (d.addCust !== undefined) {
+      const name = clean(byId("kn").value); if (!name) return say("Skriv et navn.");
+      const r = await db.from("pw_customers").insert({ name, phone: clean(byId("kp").value), note: clean(byId("kt").value) });
+      if (r.error) return say(r.error.message); show("Kunder");
+    } else if (d.delCust) { if (confirm("Slet kunden?")) { await db.from("pw_customers").delete().eq("id", d.delCust); show("Kunder"); } }
+    else if (d.craft) craft(d.craft);
+    else if (d.delRec) { if (confirm("Slet opskriften?")) { await db.from("pw_recipes").delete().eq("id", d.delRec); show("Crafting"); } }
+    else if (d.addIng !== undefined) { recipeDraft.push({ id: byId("ri").value, qty: Math.max(1, Math.floor(Number(byId("rk").value))) }); show("Crafting"); }
+    else if (d.saveRec !== undefined) {
+      const name = clean(byId("rn").value); if (!name || !recipeDraft.length) return say("Navn og mindst én ingrediens kræves.");
+      const r = await db.from("pw_recipes").insert({ name, output_id: byId("ro").value, output_qty: Math.max(1, Math.floor(Number(byId("rq").value))), ingredients: recipeDraft });
+      if (r.error) return say(r.error.message); recipeDraft = []; show("Crafting");
+    } else if (t.id === "out") db.auth.signOut();
+  } catch (err) { say(err.message); }
+});
+document.addEventListener("input", e => {
+  if (e.target.id === "q") drawTiles();
+  else if (e.target.dataset.qty) { const n = Math.floor(Number(e.target.value)); if (n > 0) cart[e.target.dataset.qty] = n; }
+});
+document.addEventListener("change", async e => {
+  const el = e.target;
+  if (el.dataset.qty) { const n = Math.floor(Number(el.value)); if (n > 0) cart[el.dataset.qty] = n; else delete cart[el.dataset.qty]; drawCart(); }
+  else if (el.dataset.f && el.dataset.id) saveField(el);
+  else if (el.dataset.role) { const r = await db.from("profiles").update({ role: el.value }).eq("id", el.dataset.role); say(r.error ? r.error.message : "Gemt", r.error ? "error" : "success"); }
+});
+byId("login").addEventListener("submit", async e => {
+  e.preventDefault();
+  const { error } = await db.auth.signInWithPassword({ email: loginEmail(byId("u").value), password: byId("p").value });
+  say(error ? "Forkert brugernavn eller adgangskode." : "");
+});
+db.auth.onAuthStateChange((_, s) => setTimeout(() => start(s), 0));
+db.auth.getSession().then(({ data }) => start(data.session));
+</script>
+</body>
+</html>
